@@ -37,8 +37,15 @@ import {
   removePhotoRef,
   sealPhoto,
   setPhotoFile,
+  cookedLog,
   createRecipe,
+  deleteRecipe,
   getRecipe,
+  getReviews,
+  importRecipe,
+  logCooked,
+  replacePlanRecipe,
+  setReview,
   listRecipes,
   setSpaceOwner,
   spaceOwner,
@@ -281,7 +288,8 @@ export class Workspace {
         this.registerSelf(doc)
         setMemberFile(doc, profile.deviceId, 'live', fileId)
         // Eigene Datei in verknüpften Bereichen dem Haushalt melden.
-        if (record.kind === 'shared-list') this.scheduleLinkSync()
+        if (record.kind === 'shared-list' || record.kind === 'shared-recipe')
+          this.scheduleLinkSync()
       },
     })
     await sync.start()
@@ -548,7 +556,8 @@ export class Workspace {
     const run = async () => {
       const self = this.requireProfile().deviceId
       for (const record of this.spaces()) {
-        if (record.kind === 'shared-list') continue
+        // Verknüpfungen stehen nur in persönlichen Bereichen und Haushalten.
+        if (record.kind !== 'personal' && record.kind !== 'household') continue
         const household = await this.space(record.id)
         for (const link of getLinkedSpaces(household.doc)) {
           if (!this.records.has(link.spaceId)) {
@@ -557,7 +566,7 @@ export class Workspace {
               spaceId: link.spaceId,
               key: link.key,
               name: link.name,
-              kind: 'shared-list',
+              kind: link.kind,
               peers: Object.entries(link.files)
                 .filter(([deviceId]) => deviceId !== self)
                 .map(([deviceId, fileId]) => ({ deviceId, provider: '', files: { live: fileId } })),
@@ -595,14 +604,19 @@ export class Workspace {
   // --- Rezepte teilen (2.12) und übernehmen (2.11) ------------------------------
 
   /**
-   * Rezept-Freigabe: eigener Bereich mit einer Kopie des Rezepts und aller
-   * Unterrezepte aus demselben Bereich. Empfänger lesen ohne Konto und
-   * können das Rezept übernehmen; nur der Ersteller schreibt.
+   * Teilt ein Rezept wie eine Einkaufsliste (1.11): Es zieht samt seiner
+   * Unterrezepte aus demselben Bereich in einen eigenen Bereich mit eigenem
+   * Schlüssel. Alle Geräte des bisherigen Bereichs treten automatisch bei;
+   * weitere Personen lädt man ein – alle sehen Änderungen und bearbeiten mit.
+   *
+   * Notizen und Bewertungen aus dem persönlichen Bereich bleiben privat
+   * (werden zu privaten Notizen); aus einem Haushalt wandern sie mit.
    */
   async shareRecipe(fromSpaceId: string, recipeId: string): Promise<SpaceHandle> {
     const from = await this.space(fromSpaceId)
     if (!from.library) throw new Error('Dieser Bereich hat keine Rezepte.')
-    const all = listRecipes(from.library.doc)
+    const lib = from.library.doc
+    const all = listRecipes(lib)
     const start = all.find((r) => r.id === recipeId)
     if (!start) throw new Error('Rezept nicht gefunden.')
     // Parser erst hier laden: gehört nicht in den Start-Chunk.
@@ -629,16 +643,49 @@ export class Workspace {
       }
     }
     const title = entries.find((e) => e.key === recipeId)?.recipe.meta.title || 'Rezept'
-    const share = await this.createSpace(title, 'recipe-share')
-    setSpaceOwner(share.doc, this.requireProfile().personId)
+    const shared = await this.createSpace(title, 'shared-recipe')
+    const target = shared.library!.doc
+    const privateNotes = from.record.kind === 'personal'
+
     for (const r of all.filter((x) => include.has(x.id))) {
-      createRecipe(share.library!.doc, r.source, this.requireProfile().personId, this.now(), {
-        kind: 'shared',
-        ref: `${fromSpaceId}/${r.id}`,
-        version: String(r.updatedAt),
-      })
+      importRecipe(target, r)
+      for (const e of cookedLog(lib, r.id)) logCooked(target, r.id, e.personId, e.at)
+      for (const review of getReviews(lib, r.id)) {
+        const patch = {
+          ...(review.stars ? { stars: review.stars } : {}),
+          ...(review.note ? { note: review.note } : {}),
+        }
+        // Persönlich: bleibt privat, als Notiz zum geteilten Rezept im persönlichen Bereich.
+        if (privateNotes)
+          setReview(lib, `${shared.record.id}-${r.id}`, review.personId, patch, review.updatedAt)
+        else setReview(target, r.id, review.personId, patch, review.updatedAt)
+      }
+      // Fotos mit dem Schlüssel des neuen Bereichs neu verschlüsseln.
+      for (const photo of listPhotos(lib, r.id)) {
+        const bytes = await this.loadPhoto(fromSpaceId, photo.id).catch(() => undefined)
+        if (bytes) await this.addPhoto(shared.record.id, r.id, bytes, photo)
+        await this.removePhoto(fromSpaceId, photo.id)
+      }
+      // Wochenpläne zeigen ab jetzt auf das geteilte Rezept.
+      for (const record of this.spaces()) {
+        const h = await this.space(record.id)
+        replacePlanRecipe(
+          h.doc,
+          `space:${fromSpaceId}/${r.id}`,
+          `space:${shared.record.id}/${r.id}`,
+        )
+      }
+      deleteRecipe(lib, r.id)
     }
-    return share
+    linkSpace(from.doc, {
+      spaceId: shared.record.id,
+      name: title,
+      key: await exportSpaceKey(shared.record.key),
+      kind: 'shared-recipe',
+    })
+    await this.syncLinks()
+    this.onSpacesChanged?.()
+    return shared
   }
 
   /** Kopie eines Rezepts (z. B. aus einer Freigabe) in einen eigenen Bereich. */

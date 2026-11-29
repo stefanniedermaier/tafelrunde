@@ -60,6 +60,7 @@
 
 ### 2.12 Rezepte teilen
 - [x] Rezept-Freigabe: eigener Bereich (nur Lesen) mit Link oder QR-Code; referenzierte Unterrezepte werden mitgeteilt
+  - **Geändert (2026-11-29):** Rezepte werden jetzt wie Einkaufslisten geteilt – eigener Bereich, eigene Geräte bzw. Haushalt treten automatisch bei, Eingeladene sehen Änderungen live und bearbeiten mit. Die schreibgeschützte Freigabe bleibt nur zum Lesen bestehender Freigaben.
 - [x] Empfänger brauchen zum Lesen kein Konto und können das Rezept übernehmen
 - [x] Einzelne Rezepte als `.cook` exportieren und importieren; alle Rezepte als ZIP exportieren (Backup)
 

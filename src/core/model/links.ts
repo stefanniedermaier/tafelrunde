@@ -18,8 +18,12 @@ import { isValidId } from '../crypto/ids'
 
 const ROOT = 'linkedSpaces'
 
+export type LinkedKind = 'shared-list' | 'shared-recipe'
+
 export interface LinkedSpace {
   spaceId: string
+  /** Art des verknüpften Bereichs: geteilte Liste oder geteiltes Rezept. */
+  kind: LinkedKind
   name: string
   /** Bereichsschlüssel (base64url, 256 Bit). */
   key: string
@@ -29,12 +33,16 @@ export interface LinkedSpace {
 
 const links = (doc: Y.Doc) => doc.getMap<unknown>(ROOT)
 
-export function linkSpace(doc: Y.Doc, link: Omit<LinkedSpace, 'files'>): void {
+export function linkSpace(
+  doc: Y.Doc,
+  link: Omit<LinkedSpace, 'files' | 'kind'> & { kind?: LinkedKind },
+): void {
   if (!isValidId(link.spaceId)) throw new Error('ungültige Bereichs-ID')
   const map = links(doc)
   doc.transact(() => {
     map.set(`${link.spaceId}/key`, link.key)
     map.set(`${link.spaceId}/name`, link.name)
+    map.set(`${link.spaceId}/kind`, link.kind ?? 'shared-list')
   })
 }
 
@@ -58,7 +66,9 @@ export function getLinkedSpaces(doc: Y.Doc): LinkedSpace[] {
     bySpace.set(spaceId, entry)
     if (field === 'key') entry.key = value
     else if (field === 'name') entry.name = value
-    else if (field === 'file' && deviceId && isValidId(deviceId) && isValidId(value)) {
+    else if (field === 'kind' && (value === 'shared-list' || value === 'shared-recipe')) {
+      entry.kind = value
+    } else if (field === 'file' && deviceId && isValidId(deviceId) && isValidId(value)) {
       entry.files[deviceId] = value
     }
   }
@@ -67,6 +77,7 @@ export function getLinkedSpaces(doc: Y.Doc): LinkedSpace[] {
     if (!entry.key || !isValidKey(entry.key)) continue
     out.push({
       spaceId: entry.spaceId!,
+      kind: entry.kind ?? 'shared-list',
       name: entry.name ?? '',
       key: entry.key,
       files: entry.files,

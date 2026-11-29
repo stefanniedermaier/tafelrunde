@@ -322,44 +322,94 @@ describe('Workspace', () => {
     expect(phone.profile!.personId).toBe(laptop.profile!.personId)
   })
 
-  it('teilt ein Rezept samt Unterrezept; Empfänger liest ohne Konto und übernimmt es', async () => {
+  it('teilt ein persönliches Rezept wie eine Liste: eigene Geräte automatisch, Gäste per Einladung, alle bearbeiten', async () => {
     const cloud = new FakeCloud()
-    const { ws: anna } = await workspace(cloud, 'anna')
-    const { ws: gast, provider: gastProvider } = await workspace(cloud, 'gast')
-    gastProvider.loggedIn = false
-    await anna.setup('Anna', 'Laptop')
+    const { ws: laptop } = await workspace(cloud, 'anna')
+    const { ws: phone } = await workspace(cloud, 'anna')
+    const { ws: gast } = await workspace(cloud, 'gast')
+    await laptop.setup('Anna', 'Laptop')
+    await phone.setup('Anna', 'Handy')
     await gast.setup('Gast', 'Handy')
-    const { createRecipe, listRecipes, spaceKind } = await import('@/core')
-    const personal = await anna.space(anna.personalSpace()!.id)
-    const me = anna.profile!.personId
-    createRecipe(personal.library!.doc, '---\ntitle: Hefeteig\nyield: 800 g\n---\n@Mehl{500%g}', me)
-    const kuchen = createRecipe(
+    const core = await import('@/core')
+
+    // Annas persönlicher Bereich auf zwei Geräten
+    const personal = await laptop.space(laptop.personalSpace()!.id)
+    const me = laptop.profile!.personId
+    const teig = core.createRecipe(
+      personal.library!.doc,
+      '---\ntitle: Hefeteig\nyield: 800 g\n---\n@Mehl{500%g}',
+      me,
+    )
+    const kuchen = core.createRecipe(
       personal.library!.doc,
       '---\ntitle: Kuchen\n---\n@./Hefeteig{400%g}',
       me,
     )
-    createRecipe(personal.library!.doc, '---\ntitle: Geheim\n---\nNicht teilen', me)
+    core.createRecipe(personal.library!.doc, '---\ntitle: Brötchen\n---\n@./Hefeteig{800%g}', me)
+    core.setReview(personal.library!.doc, kuchen, me, { stars: 5, note: 'Geheimtipp: mehr Zimt' })
+    const planId = core.addPlanEntry(
+      personal.doc,
+      { title: 'Kuchen', date: '2026-12-01', recipe: `space:${personal.record.id}/${kuchen}` },
+      me,
+    )
+    for (const h of [personal, personal.library!]) await h.sync.flush()
+    await personal.sync.flush()
+    const phonePersonal = await phone.join(transfer(await laptop.invite(personal.record.id)))
+    await laptop.acceptReply(transfer(await phone.reply(personal.record.id)))
+    await personal.sync.flush()
 
-    const share = await anna.shareRecipe(personal.record.id, kuchen)
-    expect(spaceKind(share.doc)).toBe('recipe-share')
+    // Teilen
+    const shared = await laptop.shareRecipe(personal.record.id, kuchen)
+    expect(core.spaceKind(shared.doc)).toBe('shared-recipe')
+    const moved = core
+      .listRecipes(shared.library!.doc)
+      .map((r) => r.id)
+      .sort()
+    expect(moved).toEqual([kuchen, teig].sort())
+    // Im persönlichen Bereich bleibt nur, was nicht mitgeteilt wurde
+    expect(core.listRecipes(personal.library!.doc).map((r) => r.source.split('\n')[1])).toEqual([
+      'title: Brötchen',
+    ])
+    // Plan zeigt auf das geteilte Rezept
+    expect(core.getPlanEntry(personal.doc, planId)?.recipe).toBe(
+      `space:${shared.record.id}/${kuchen}`,
+    )
+    // Notiz bleibt privat: nicht im geteilten Bereich, sondern als private Notiz
+    expect(core.getReviews(shared.library!.doc, kuchen)).toEqual([])
     expect(
-      listRecipes(share.library!.doc)
-        .map((r) => r.source.split('\n')[1])
-        .sort(),
-    ).toEqual(['title: Hefeteig', 'title: Kuchen'])
-    for (const h of [share.library!, share]) await h.sync.flush()
-    await share.sync.flush()
+      core.getReviews(personal.library!.doc, `${shared.record.id}-${kuchen}`)[0],
+    ).toMatchObject({ stars: 5, note: 'Geheimtipp: mehr Zimt' })
 
-    const received = await gast.join(transfer(await anna.invite(share.record.id)))
-    await received.library!.sync.poll()
-    const recipes = listRecipes(received.library!.doc)
-    expect(recipes).toHaveLength(2)
-    const kuchenCopy = recipes.find((r) => r.source.includes('Kuchen'))!
-    const adopted = await gast.adoptRecipe(share.record.id, kuchenCopy.id, gast.personalSpace()!.id)
-    const mine = await gast.space(gast.personalSpace()!.id)
-    expect(listRecipes(mine.library!.doc).find((r) => r.id === adopted)?.origin).toMatchObject({
-      kind: 'shared',
-    })
+    for (const h of [shared, shared.library!]) await h.sync.flush()
+    await shared.sync.flush()
+    await laptop.syncLinks()
+    await personal.sync.flush()
+
+    // Das Handy tritt über die Verknüpfung im persönlichen Bereich automatisch bei
+    await phonePersonal.sync.poll()
+    await phone.syncLinks()
+    expect(phone.hasSpace(shared.record.id)).toBe(true)
+    const phoneShared = await phone.space(shared.record.id)
+    await phoneShared.library!.sync.poll()
+    expect(core.listRecipes(phoneShared.library!.doc)).toHaveLength(2)
+
+    // Ein Gast wird eingeladen und bearbeitet mit
+    const gastShared = await gast.join(transfer(await laptop.invite(shared.record.id)))
+    await gastShared.library!.sync.poll()
+    await laptop.acceptReply(transfer(await gast.reply(shared.record.id)))
+    await shared.sync.flush()
+    core.replaceRecipeSource(
+      gastShared.library!.doc,
+      kuchen,
+      '---\ntitle: Kuchen\n---\n@./Hefeteig{400%g} und @Zimt{1%TL}',
+    )
+    await gastShared.library!.sync.flush()
+    await gastShared.sync.flush()
+    await shared.sync.poll()
+    await shared.library!.sync.poll()
+    expect(core.getRecipe(shared.library!.doc, kuchen)?.source).toContain('Zimt')
+    // Der Gast sieht den persönlichen Bereich nicht
+    expect(gast.hasSpace(personal.record.id)).toBe(false)
   })
 
   it('lädt Fotos verschlüsselt hoch, sobald angemeldet, und andere Geräte laden sie', async () => {

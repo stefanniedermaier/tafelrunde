@@ -150,6 +150,20 @@ export function setPlanStatus(doc: Y.Doc, id: string, status: PlanStatus): void 
   entries(doc).get(id)?.set('status', status)
 }
 
+/** Rezept-Verweis in allen Planeinträgen ersetzen (das Rezept ist umgezogen). */
+export function replacePlanRecipe(doc: Y.Doc, from: string, to: string): number {
+  let n = 0
+  doc.transact(() => {
+    entries(doc).forEach((m) => {
+      if (m instanceof Y.Map && m.get('recipe') === from) {
+        m.set('recipe', to)
+        n++
+      }
+    })
+  })
+  return n
+}
+
 export function removePlanEntry(doc: Y.Doc, id: string): void {
   entries(doc).delete(id)
 }

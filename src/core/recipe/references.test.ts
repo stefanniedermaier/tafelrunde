@@ -56,7 +56,11 @@ const index: RecipeIndex = {
 describe('Referenzen', () => {
   it('lösen zuerst im eigenen Bereich, dann im Katalog auf', () => {
     expect(resolveReference(index, 'Hefeteig', 'a')?.key).toBe('space:a/1')
-    expect(resolveReference(index, 'hefeteig', 'b')?.key).toBe('catalog:backen/hefeteig')
+    // Eigene Rezepte (auch aus anderen Bereichen) vor dem Katalog
+    expect(resolveReference(index, 'hefeteig', 'b')?.key).toBe('space:a/1')
+    expect(resolveReference({ entries: index.entries.slice(2) }, 'hefeteig', 'b')?.key).toBe(
+      'catalog:backen/hefeteig',
+    )
     expect(resolveReference(index, './backen/Hefeteig.cook', 'b')?.key).toBe(
       'catalog:backen/hefeteig',
     )

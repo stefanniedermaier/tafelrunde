@@ -21,7 +21,9 @@ onMounted(async () => {
 const spaces = computed(() => {
   void workspaceVersion.value
   // Rezept-Freigaben gehören zu den Rezepten, nicht zu den Einkaufslisten.
-  const all = (ws.value?.spaces() ?? []).filter((s) => s.kind !== 'recipe-share')
+  const all = (ws.value?.spaces() ?? []).filter(
+    (s) => s.kind !== 'recipe-share' && s.kind !== 'shared-recipe',
+  )
   return [...all.filter((s) => s.kind !== 'personal'), ...all.filter((s) => s.kind === 'personal')]
 })
 

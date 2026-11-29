@@ -12,13 +12,18 @@ import type * as Y from 'yjs'
 import { type DocKind, DOC_KINDS } from '../crypto/envelope'
 import { isValidId } from '../crypto/ids'
 
-/** `recipe-share`: Rezept-Freigabe, nur der Ersteller schreibt (2.12). */
-export type SpaceKind = 'personal' | 'household' | 'shared-list' | 'recipe-share'
+/**
+ * - `shared-list`: eine einzelne, mit anderen geteilte Einkaufsliste (1.11)
+ * - `shared-recipe`: ein mit anderen geteiltes Rezept samt Unterrezepten; alle bearbeiten mit
+ * - `recipe-share`: ältere, schreibgeschützte Rezept-Freigabe (nur der Ersteller schreibt)
+ */
+export type SpaceKind = 'personal' | 'household' | 'shared-list' | 'shared-recipe' | 'recipe-share'
 
 export const SPACE_KINDS: readonly SpaceKind[] = [
   'personal',
   'household',
   'shared-list',
+  'shared-recipe',
   'recipe-share',
 ]
 

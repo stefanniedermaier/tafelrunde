@@ -19,6 +19,7 @@ import {
   type RecipeSource,
   addPlanEntry,
   getMeals,
+  listMembers,
   safeFileName,
   toPlanDate,
   spaceKind,
@@ -88,6 +89,22 @@ const isReceivedShare = computed(() => {
   return !!h && spaceKind(h.doc) === 'recipe-share' && spaceOwner(h.doc) !== ownPersonId.value
 })
 const library = computed(() => (isReceivedShare.value ? undefined : handle.value?.library))
+const isPersonal = computed(() => !!handle.value && spaceKind(handle.value.doc) === 'personal')
+const isSharedRecipe = computed(
+  () => !!handle.value && spaceKind(handle.value.doc) === 'shared-recipe',
+)
+const sharedWith = computed(() => {
+  // Die Rezept-Liste wird bei jeder Änderung der Bereiche neu berechnet.
+  void recipes.value
+  if (!handle.value || !isSharedRecipe.value) return []
+  return [
+    ...new Set(
+      listMembers(handle.value.doc)
+        .map((m) => m.person)
+        .filter(Boolean),
+    ),
+  ]
+})
 
 // --- Teilen, Übernehmen, Export (2.11, 2.12) -----------------------------------------
 
@@ -335,6 +352,13 @@ const stepBlocks = (blocks: Block[]) => blocks
       <strong v-if="originChanged"> – das Original wurde seitdem geändert.</strong>
     </p>
 
+    <p v-if="isSharedRecipe" class="origin">
+      Geteilt mit {{ sharedWith.join(', ') || 'niemandem' }} ·
+      <RouterLink :to="{ name: 'space', params: { spaceId: props.spaceId! } }">
+        Mitglieder & Einladen
+      </RouterLink>
+    </p>
+
     <ul v-if="base.warnings.length" class="warnings" aria-label="Hinweise zum Rezepttext">
       <li v-for="w in base.warnings" :key="w">{{ w }}</li>
     </ul>
@@ -355,7 +379,10 @@ const stepBlocks = (blocks: Block[]) => blocks
         </RouterLink>
         <AppButton @click="markCooked">Heute gekocht</AppButton>
         <AppButton
-          v-if="handle && spaceKind(handle.doc) !== 'recipe-share'"
+          v-if="
+            handle &&
+            (spaceKind(handle.doc) === 'personal' || spaceKind(handle.doc) === 'household')
+          "
           @click="confirmShare = true"
         >
           Teilen
@@ -540,14 +567,18 @@ const stepBlocks = (blocks: Block[]) => blocks
 
     <AppDialog v-model:open="confirmShare" title="Rezept teilen?">
       <p>
-        Es entsteht eine Freigabe mit einer Kopie von „{{ base.meta.title }}“ und allen verwendeten
-        eigenen Unterrezepten. Wer den Link bekommt, kann sie ohne Konto lesen und übernehmen.
-        Spätere Änderungen an deinem Rezept gelangen nicht in die Freigabe.
+        „{{ base.meta.title }}“ bekommt samt seiner Unterrezepte einen eigenen Bereich mit eigenem
+        Schlüssel – wie eine geteilte Einkaufsliste.
+        {{ isPersonal ? 'Alle deine Geräte' : 'Alle im Haushalt' }} sehen es weiterhin; zusätzlich
+        kannst du andere einladen. Alle sehen Änderungen sofort und können mitbearbeiten, auch ohne
+        Konto lesen.
       </p>
+      <p v-if="isPersonal">Deine Notizen und Bewertungen bleiben privat.</p>
+      <p v-else>Notizen und Bewertungen des Haushalts sehen dann auch die Eingeladenen.</p>
       <p v-if="actionError" role="alert" class="warning">{{ actionError }}</p>
       <template #actions>
         <AppButton @click="confirmShare = false">Abbrechen</AppButton>
-        <AppButton variant="primary" @click="share">Freigabe erstellen</AppButton>
+        <AppButton variant="primary" @click="share">Teilen</AppButton>
       </template>
     </AppDialog>
 

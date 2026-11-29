@@ -6,7 +6,7 @@
  * sich geändert hat.
  */
 
-import { computed, shallowRef, watch } from 'vue'
+import { computed, effectScope, shallowRef, watch } from 'vue'
 import type * as Y from 'yjs'
 import {
   type ParsedRecipe,
@@ -52,6 +52,12 @@ let started = false
 function start() {
   if (started) return
   started = true
+  // Eigener, dauerhafter Scope: Sonst endete der Watcher mit der ersten Komponente,
+  // die useRecipes() aufrief, und neue Bereiche (geteilt, beigetreten) kämen nicht mehr an.
+  effectScope(true).run(() => watchSpaces())
+}
+
+function watchSpaces() {
   watch(
     workspaceVersion,
     async () => {
@@ -79,7 +85,11 @@ export function useRecipes() {
   const recipes = computed<AppRecipe[]>(() => {
     void version.value
     return handles.value.flatMap((h) => {
-      const name = spaceName(h.doc) || (spaceKind(h.doc) === 'personal' ? 'Persönlich' : '')
+      const kind = spaceKind(h.doc)
+      const name =
+        kind === 'shared-recipe'
+          ? 'Geteilt'
+          : spaceName(h.doc) || (kind === 'personal' ? 'Persönlich' : '')
       return listRecipes(h.library!.doc).map((stored) => ({
         key: recipeKey(h.record.id, stored.id),
         scope: h.record.id,

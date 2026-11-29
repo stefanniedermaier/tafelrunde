@@ -72,6 +72,25 @@ export function createRecipe(
   return id
 }
 
+/**
+ * Übernimmt ein Rezept mit seiner ID und seinen Daten in ein anderes
+ * Dokument (beim Teilen wandert es in einen eigenen Bereich).
+ */
+export function importRecipe(doc: Y.Doc, recipe: StoredRecipe): void {
+  if (!isValidId(recipe.id)) throw new Error('ungültige Rezept-ID')
+  const entry = new Y.Map<unknown>()
+  const text = new Y.Text()
+  doc.transact(() => {
+    recipes(doc).set(recipe.id, entry)
+    entry.set('source', text)
+    text.insert(0, clampSource(recipe.source))
+    entry.set('createdAt', recipe.createdAt)
+    entry.set('updatedAt', recipe.updatedAt)
+    entry.set('createdBy', recipe.createdBy)
+    if (recipe.origin) entry.set('origin', { ...recipe.origin })
+  })
+}
+
 /** Der gemeinsam bearbeitbare Quelltext – für den Editor. */
 export function recipeText(doc: Y.Doc, id: string): Y.Text | undefined {
   const text = recipes(doc).get(id)?.get('source')

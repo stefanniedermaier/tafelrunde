@@ -39,10 +39,15 @@ export function resolveReference(
   const wanted = norm(reference)
   const title = norm(reference.split('/').at(-1) ?? reference)
   const sameScope = index.entries.filter((e) => e.scope === fromScope)
+  // Danach die übrigen eigenen Bereiche: z. B. ein geteiltes Rezept, auf das ein
+  // persönliches Rezept weiterhin verweist.
+  const otherOwn = index.entries.filter((e) => e.scope !== fromScope && e.scope !== 'catalog')
   const catalog = index.entries.filter((e) => e.scope === 'catalog')
   return (
     sameScope.find((e) => norm(e.recipe.meta.title) === title) ??
+    // Ein Pfad (`./backen/Hefeteig`) meint ausdrücklich den Katalog.
     catalog.find((e) => e.path !== undefined && norm(e.path) === wanted) ??
+    otherOwn.find((e) => norm(e.recipe.meta.title) === title) ??
     catalog.find((e) => norm(e.recipe.meta.title) === title)
   )
 }

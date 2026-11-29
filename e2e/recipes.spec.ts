@@ -250,9 +250,31 @@ test('Rezept teilen, als .cook speichern und wieder importieren', async ({ page 
 
   await page.locator('.cards a').first().click()
   await page.getByRole('button', { name: 'Teilen' }).click()
-  await page.getByRole('button', { name: 'Freigabe erstellen' }).click()
+  const dialog = page.getByRole('dialog', { name: 'Rezept teilen?' })
+  await expect(dialog).toContainText('wie eine geteilte Einkaufsliste')
+  await expect(dialog).toContainText('Deine Notizen und Bewertungen bleiben privat.')
+  await dialog.getByRole('button', { name: 'Teilen' }).click()
+  // Wie bei einer geteilten Liste: eigener Bereich, Einladung möglich
   await expect(page.getByRole('heading', { level: 1 })).toHaveText('Hefeteig')
   await expect(page.getByRole('heading', { name: 'Jemanden einladen' })).toBeVisible()
+
+  // Das Rezept bleibt in der Rezeptliste, jetzt als „Geteilt“, und ist weiter bearbeitbar
+  await page
+    .getByRole('navigation', { name: 'Hauptmenü' })
+    .getByRole('link', { name: 'Rezepte' })
+    .click()
+  await page.getByLabel('Quelle').selectOption({ label: 'eigene' })
+  await expect(page.locator('.cards .meta').filter({ hasText: 'Geteilt' })).toHaveCount(1)
+  await page.locator('.cards li', { hasText: 'Geteilt' }).getByRole('link').click()
+  await expect(page.getByText(/Geteilt mit Anna/)).toBeVisible()
+  await expect(page.getByRole('link', { name: 'Bearbeiten' })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Teilen' })).toHaveCount(0)
+  // Auf der Einkaufs-Startseite erscheint es nicht als Bereich
+  await page
+    .getByRole('navigation', { name: 'Hauptmenü' })
+    .getByRole('link', { name: 'Einkauf' })
+    .click()
+  await expect(page.getByRole('heading', { level: 2, name: 'Hefeteig' })).toHaveCount(0)
 })
 
 test('Foto hinzufügen: verkleinert, lokal gespeichert, ohne CSP-Verstoß', async ({ page }) => {
