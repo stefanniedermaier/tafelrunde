@@ -16,6 +16,10 @@ export interface CatalogItem {
 export interface CatalogIndex {
   /** Kategorie zu einem normalisierten Namen oder Synonym. */
   lookup(normalizedName: string): CategoryId | undefined
+  /** Katalog-ID eines Artikels (auch über Synonyme) – zum Zusammenführen. */
+  id(normalizedName: string): string | undefined
+  /** Anzeigename zu einer Katalog-ID. */
+  name(id: string): string | undefined
   /** Ernährungsform eines Artikels, falls im Katalog bekannt. */
   diet(normalizedName: string): Diet | undefined
   /** Anzeigenamen für Vorschläge. */
@@ -25,6 +29,8 @@ export interface CatalogIndex {
 
 export const EMPTY_CATALOG: CatalogIndex = {
   lookup: () => undefined,
+  id: () => undefined,
+  name: () => undefined,
   diet: () => undefined,
   names: [],
   size: 0,
@@ -40,13 +46,18 @@ export function buildCatalogIndex(data: unknown): CatalogIndex {
       : []
   const byName = new Map<string, CategoryId>()
   const diets = new Map<string, Diet>()
+  const ids = new Map<string, string>()
+  const displayNames = new Map<string, string>()
   const names: string[] = []
   for (const item of items) {
     if (typeof item?.name !== 'string' || !isCategoryId(item.category)) continue
     names.push(item.name)
+    const itemId = typeof item.id === 'string' && item.id ? item.id : undefined
+    if (itemId) displayNames.set(itemId, item.name)
     for (const label of [item.name, ...(Array.isArray(item.synonyms) ? item.synonyms : [])]) {
       if (typeof label !== 'string') continue
       byName.set(normalizeName(label), item.category)
+      if (itemId) ids.set(normalizeName(label), itemId)
       if (typeof item.diet === 'string' && DIETS.has(item.diet))
         diets.set(normalizeName(label), item.diet)
     }
@@ -54,6 +65,8 @@ export function buildCatalogIndex(data: unknown): CatalogIndex {
   return {
     lookup: (key) => byName.get(key),
     diet: (key) => diets.get(key),
+    id: (key) => ids.get(key),
+    name: (id) => displayNames.get(id),
     names: names.sort((a, b) => a.localeCompare(b, 'de')),
     size: names.length,
   }

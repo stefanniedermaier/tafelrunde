@@ -40,6 +40,21 @@ export interface Item {
   checkedAt?: number
   createdAt: number
   createdBy: string
+  /** Anteile aus Rezepten und Plan (3.3–3.7); fehlt bei rein manuellen Einträgen. */
+  contributions?: Contribution[]
+  /** Von Hand eingegebene Menge vor der ersten Übernahme aus Rezepten. */
+  base?: { quantity: string; unit: string }
+  /** Menge wurde von Hand geändert – Plan-Änderungen passen sie nicht mehr an. */
+  locked?: boolean
+}
+
+/** Anteil eines Rezepts (oder Planeintrags) an einem Eintrag der Einkaufsliste. */
+export interface Contribution {
+  /** Anzeige, z. B. „Pizza“ oder „Pizza (Mo)“. */
+  label: string
+  planEntryId?: string
+  /** Mengen als einfache Objekte (siehe recipe/amount.ts). */
+  amounts: { kind: string; [key: string]: unknown }[]
 }
 
 export type ItemInput = Pick<Item, 'name'> & Partial<Pick<Item, 'quantity' | 'unit' | 'note'>>
@@ -135,7 +150,60 @@ function readItem(id: string, entry: Y.Map<unknown>): Item {
   if (isCategoryId(category)) item.category = category
   const checkedAt = num(entry, 'checkedAt')
   if (item.checked && checkedAt !== undefined) item.checkedAt = checkedAt
+  const contributions = readContributions(entry.get('contributions'))
+  if (contributions.length) item.contributions = contributions
+  const base = entry.get('base') as { quantity?: unknown; unit?: unknown } | undefined
+  if (base && typeof base.quantity === 'string' && typeof base.unit === 'string') {
+    item.base = { quantity: base.quantity, unit: base.unit }
+  }
+  if (entry.get('locked') === true) item.locked = true
   return item
+}
+
+/** Anteile aus dem (untrusted) Dokument lesen; Ungültiges fällt weg. */
+function readContributions(value: unknown): Contribution[] {
+  if (!Array.isArray(value)) return []
+  return value.flatMap((c: unknown) => {
+    const o = c as Partial<Contribution> | null
+    if (typeof o?.label !== 'string' || !Array.isArray(o.amounts)) return []
+    const out: Contribution = {
+      label: o.label.slice(0, 120),
+      amounts: o.amounts.filter((a) => typeof (a as { kind?: unknown })?.kind === 'string'),
+    }
+    if (typeof o.planEntryId === 'string') out.planEntryId = o.planEntryId
+    return [out]
+  })
+}
+
+/** Herkunft eines Eintrags für die Anzeige („für: Pizza, Zwiebelkuchen“). */
+export function itemSources(item: Item): string[] {
+  return [...new Set((item.contributions ?? []).map((c) => c.label))]
+}
+
+/**
+ * Setzt Menge, Anteile und Grundmenge eines Eintrags auf einmal
+ * (Übernahme aus Rezepten und Anpassungen nach Plan-Änderungen).
+ */
+export function setItemContributions(
+  doc: Y.Doc,
+  itemId: string,
+  value: {
+    quantity: string
+    unit: string
+    contributions: Contribution[]
+    base?: { quantity: string; unit: string } | undefined
+  },
+): void {
+  const entry = items(doc).get(itemId)
+  if (!entry) return
+  doc.transact(() => {
+    entry.set('quantity', value.quantity)
+    entry.set('unit', value.unit)
+    if (value.contributions.length) entry.set('contributions', value.contributions)
+    else entry.delete('contributions')
+    if (value.base) entry.set('base', value.base)
+    else entry.delete('base')
+  })
 }
 
 export function addItem(
@@ -173,7 +241,11 @@ export function updateItem(
     if (patch.name !== undefined) entry.set('name', cleanName(patch.name))
     for (const key of ['quantity', 'unit', 'note'] as const) {
       const value = patch[key]?.trim()
-      if (value !== undefined && value !== str(entry, key)) entry.set(key, value)
+      if (value !== undefined && value !== str(entry, key)) {
+        entry.set(key, value)
+        // Von Hand geänderte Menge: Plan-Änderungen sollen sie nicht überschreiben.
+        if (key !== 'note' && entry.has('contributions')) entry.set('locked', true)
+      }
     }
   })
 }
@@ -337,6 +409,12 @@ export function mergeItems(doc: Y.Doc, targetId: string, sourceId: string): void
     }
     const note = [t.note, s.note].filter(Boolean).join(' · ')
     if (note !== t.note) target.set('note', note)
+    // Herkunft bleibt erhalten; die Menge ist jetzt eine Summe von Hand.
+    const contributions = [...(t.contributions ?? []), ...(s.contributions ?? [])]
+    if (contributions.length) {
+      target.set('contributions', contributions)
+      target.set('locked', true)
+    }
     items(doc).delete(sourceId)
   })
 }
