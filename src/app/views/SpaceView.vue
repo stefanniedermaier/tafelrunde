@@ -22,6 +22,7 @@ import QrScanner from '@/ui/components/QrScanner.vue'
 import { useSpace } from '../workspace/use-space'
 import { markRecoverySeen } from '../recovery-hint'
 import StoresCard from './StoresCard.vue'
+import PantryCard from './PantryCard.vue'
 import { workspace } from '../workspace/use-workspace'
 
 const props = defineProps<{ spaceId: string }>()
@@ -213,6 +214,11 @@ async function acceptReply(input = replyInput.value) {
       </AppCard>
 
       <StoresCard v-if="kind === 'household'" :doc="doc" :version="version" />
+      <PantryCard
+        v-if="kind === 'household' || kind === 'personal'"
+        :doc="doc"
+        :version="version"
+      />
 
       <AppCard>
         <h2>Wiederherstellung</h2>

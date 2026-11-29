@@ -457,3 +457,8 @@ export function importList(doc: Y.Doc, data: ListExport, now = Date.now()): void
     }
   })
 }
+
+/** Menge eines Eintrags gilt als von Hand festgelegt (z. B. in der Vorschau geändert). */
+export function lockItem(doc: Y.Doc, itemId: string): void {
+  items(doc).get(itemId)?.set('locked', true)
+}

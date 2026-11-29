@@ -40,3 +40,8 @@ export function catalogNames(): string[] {
 
 /** Ernährungsform eines Artikels laut Katalog (reaktiv wie `catalogLookup`). */
 export const catalogDiet: DietLookup = (name) => index.value.diet(name)
+
+/** Der ganze Index (reaktiv), z. B. für das Zusammenführen über die Katalog-ID. */
+export function catalogIndex(): CatalogIndex {
+  return index.value
+}

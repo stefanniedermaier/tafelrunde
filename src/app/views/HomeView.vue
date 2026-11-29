@@ -8,6 +8,7 @@ import AppTextField from '@/ui/components/AppTextField.vue'
 import type { Workspace } from '../workspace/workspace'
 import { bumpWorkspace, workspace, workspaceVersion } from '../workspace/use-workspace'
 import SpaceSection from './SpaceSection.vue'
+import TodayCooking from './TodayCooking.vue'
 
 const router = useRouter()
 const ws = shallowRef<Workspace>()
@@ -38,6 +39,7 @@ async function createHousehold() {
 
 <template>
   <h1>Einkaufslisten</h1>
+  <TodayCooking />
   <div class="stack">
     <SpaceSection v-for="space in spaces" :key="space.id" :space-id="space.id" />
     <div>

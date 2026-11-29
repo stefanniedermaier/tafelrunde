@@ -15,6 +15,7 @@ import {
   getLists,
   getStores,
   groupItems,
+  itemSources,
   mergeItems,
   removeChecked,
   removeItem,
@@ -257,6 +258,7 @@ const detail = (i: Item) => [i.quantity, i.unit].filter(Boolean).join(' ')
           :key="item.id"
           :label="item.note ? `${item.name} – ${item.note}` : item.name"
           :detail="detail(item)"
+          :hint="itemSources(item).length ? `für: ${itemSources(item).join(', ')}` : undefined"
           :done="item.checked"
           @update:done="(v: boolean) => doc && setChecked(doc, item.id, v)"
         >

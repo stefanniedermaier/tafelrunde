@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
 <script setup lang="ts">
 import { computed, ref, shallowRef, watch } from 'vue'
-import { RouterLink, useRouter } from 'vue-router'
+import { RouterLink, useRoute, useRouter } from 'vue-router'
 import {
   type Block,
   type RecipeEntry,
@@ -16,7 +16,11 @@ import {
   recipeDiet,
   resolveAll,
   scaleRecipe,
+  type RecipeSource,
+  addPlanEntry,
+  getMeals,
   safeFileName,
+  toPlanDate,
   spaceKind,
   spaceName,
   spaceOwner,
@@ -37,6 +41,7 @@ import CookMode from './CookMode.vue'
 import RecipeCollections from './RecipeCollections.vue'
 import RecipePhotos from './RecipePhotos.vue'
 import RecipeReviews from './RecipeReviews.vue'
+import ShoppingPreview from './ShoppingPreview.vue'
 
 /**
  * Rezeptansicht. Kann auch ein Katalogrezept zeigen (`entry` gesetzt, ohne Bereich).
@@ -128,10 +133,16 @@ function exportCook() {
 
 // --- Portionen ----------------------------------------------------------------
 
+const route = useRoute()
 const servings = ref<number>()
+/** Aus dem Wochenplan: geplante Portionen und direkt in den Kochmodus („Heute kochen“). */
+const plannedServings = computed(() => {
+  const n = Number(route.query.portionen)
+  return Number.isFinite(n) && n > 0 && n < 1000 ? n : undefined
+})
 watch(
   () => base.value?.meta.servings,
-  (s) => (servings.value = s),
+  (s) => (servings.value = s ? (plannedServings.value ?? s) : s),
   { immediate: true },
 )
 const factor = computed(() =>
@@ -182,7 +193,63 @@ const sourceUrl = computed(() => {
 
 // --- Aktionen -----------------------------------------------------------------
 
-const cooking = ref(false)
+const cooking = ref(route.query.kochen === '1')
+
+// --- Einkaufsliste und Wochenplan (Phase 3) ------------------------------------------------
+
+const planTargets = computed(() =>
+  handles.value
+    .filter((h) => spaceKind(h.doc) === 'household' || spaceKind(h.doc) === 'personal')
+    .map((h) => ({
+      id: h.record.id,
+      doc: h.doc,
+      name: spaceName(h.doc) || (spaceKind(h.doc) === 'personal' ? 'Persönlich' : 'Bereich'),
+      household: spaceKind(h.doc) === 'household',
+    }))
+    .sort((a, b) => Number(b.household) - Number(a.household)),
+)
+const targetSpace = ref<string>()
+watch(
+  planTargets,
+  (t) => {
+    if (!t.some((x) => x.id === targetSpace.value)) targetSpace.value = t[0]?.id
+  },
+  { immediate: true },
+)
+const shopping = ref(false)
+const shoppingSources = computed<RecipeSource[]>(() =>
+  current.value && base.value
+    ? [{ entry: current.value, factor: factor.value, label: base.value.meta.title || 'Rezept' }]
+    : [],
+)
+
+const planning = ref<{ date: string; meal: string }>()
+const planMeals = computed(() => {
+  const t = planTargets.value.find((x) => x.id === targetSpace.value)
+  return t ? getMeals(t.doc) : []
+})
+function openPlan() {
+  planning.value = { date: toPlanDate(new Date()), meal: planMeals.value[0]?.id ?? '' }
+}
+async function savePlan() {
+  const t = planTargets.value.find((x) => x.id === targetSpace.value)
+  const p = planning.value
+  if (!t || !p || !current.value || !base.value) return
+  const ws = await workspace()
+  addPlanEntry(
+    t.doc,
+    {
+      title: base.value.meta.title || 'Rezept',
+      ...(p.date ? { date: p.date } : {}),
+      meal: p.meal || planMeals.value[0]?.id || '',
+      recipe: current.value.key,
+      ...(servings.value ? { servings: servings.value } : {}),
+    },
+    ws.profile?.personId ?? '',
+  )
+  planning.value = undefined
+  await router.push({ name: 'plan', query: { bereich: t.id } })
+}
 const confirmDelete = ref(false)
 const cookedAt = shallowRef<number>()
 watch(
@@ -305,6 +372,10 @@ const stepBlocks = (blocks: Block[]) => blocks
           >In meine Rezepte übernehmen</AppButton
         >
       </form>
+      <AppButton :disabled="!planTargets.length" @click="shopping = true">
+        Auf die Einkaufsliste
+      </AppButton>
+      <AppButton :disabled="!planTargets.length" @click="openPlan">Einplanen</AppButton>
       <AppButton variant="ghost" @click="exportCook">Als .cook speichern</AppButton>
       <slot name="actions" />
     </div>
@@ -424,6 +495,48 @@ const stepBlocks = (blocks: Block[]) => blocks
     </div>
 
     <CookMode v-if="cooking" :recipe="recipe" @close="cooking = false" />
+
+    <ShoppingPreview
+      v-if="targetSpace && shopping"
+      v-model:open="shopping"
+      :space-id="targetSpace"
+      :sources="shoppingSources"
+      :title="
+        servings ? `${base.meta.title} (${formatNumber(servings)} Portionen)` : base.meta.title
+      "
+    />
+    <AppDialog
+      :open="!!planning"
+      :title="`„${base.meta.title}“ einplanen`"
+      @update:open="(v: boolean) => !v && (planning = undefined)"
+    >
+      <form v-if="planning" id="plan-form" class="plan-form" @submit.prevent="savePlan">
+        <div v-if="planTargets.length > 1" class="field">
+          <label for="plan-target">Bereich</label>
+          <select id="plan-target" v-model="targetSpace">
+            <option v-for="t in planTargets" :key="t.id" :value="t.id">{{ t.name }}</option>
+          </select>
+        </div>
+        <div class="field">
+          <label for="plan-date">Tag</label>
+          <input id="plan-date" v-model="planning.date" type="date" />
+        </div>
+        <div class="field">
+          <label for="plan-meal">Mahlzeit</label>
+          <select id="plan-meal" v-model="planning.meal">
+            <option v-for="m in planMeals" :key="m.id" :value="m.id">{{ m.name }}</option>
+          </select>
+        </div>
+        <p class="muted">
+          {{ servings ? `${formatNumber(servings)} Portionen. ` : '' }}Ohne Tag landet das Rezept im
+          Ideen-Pool.
+        </p>
+      </form>
+      <template #actions>
+        <AppButton @click="planning = undefined">Abbrechen</AppButton>
+        <AppButton type="submit" form="plan-form" variant="primary">Einplanen</AppButton>
+      </template>
+    </AppDialog>
 
     <AppDialog v-model:open="confirmShare" title="Rezept teilen?">
       <p>
@@ -584,6 +697,19 @@ const stepBlocks = (blocks: Block[]) => blocks
   font-weight: 600;
 }
 select {
+  min-height: var(--touch-target);
+  padding: 0 var(--space-3);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+}
+.plan-form {
+  display: grid;
+  gap: var(--space-3);
+}
+input[type='date'] {
   min-height: var(--touch-target);
   padding: 0 var(--space-3);
   border: 1px solid var(--border-strong);
